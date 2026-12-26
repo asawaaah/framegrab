@@ -24,8 +24,17 @@ It lives in the system tray, starts instantly and stays out of your way.
 
 ## Annotate
 
-Every capture opens a quick-access card: copy, save, pin, or open the editor. Arrows, lines, boxes,
-ovals, pen, marker, text, numbered steps, pixelate/blur and crop, each with its own shortcut.
+Every capture and recording shows a small quick-access card in the corner. Point at the preview
+to **Copy** or **Save** in one click. The icons below it annotate (✎), pin, show in folder or close.
+Clicking a recording opens the trim editor, where you can play it.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/cards-light.png">
+  <img src="docs/cards-dark.png" alt="Quick-access cards for a screenshot and a recording, with Copy and Save buttons over the preview" width="300">
+</picture>
+
+The editor has arrows, lines, boxes, ovals, pen, marker, text, numbered steps, pixelate/blur and
+crop, each with its own shortcut.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/annotate-light.png">
@@ -135,7 +144,7 @@ Drag to move, scroll to zoom, Ctrl+scroll for opacity, double-click or Esc to cl
 - ←/→ step a frame (Shift: 1 second), Home/End jump to the ends, click or drag the strip to scrub.
 - Playback includes the sound, which is muted when *Include sound* is unticked.
 - Choose the GIF frame rate and maximum width. **Save** goes to the save folder; **Save as…** asks where.
-- MP4 cards in quick access have a **Trim** button to cut a saved recording again.
+- Click an MP4 card (or its ✎ button) to trim a saved recording again.
 - Turn the editor off in Settings to save straight away in the format you recorded.
 
 ### Recording details
@@ -194,6 +203,7 @@ and embedded in the exe by `build.rs`.
 | `install.rs`  | installer window, uninstall, shortcuts and registry entries              |
 | `output.rs`   | clipboard, save, open/reveal files, Windows OCR                          |
 | `theme.rs`    | light / dark appearance                                                  |
+| `icons.rs`    | small line icons (copy, save, pen, pin, …) painted as shapes             |
 | `config.rs`   | settings                                                                 |
 
 ### Testing without the UI

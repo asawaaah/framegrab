@@ -7,6 +7,7 @@ mod capture;
 mod config;
 mod editor;
 mod fx;
+mod icons;
 mod install;
 mod live;
 mod media;

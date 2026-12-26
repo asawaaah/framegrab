@@ -6,6 +6,7 @@ use crate::audio::{self, AudioOptions};
 use std::sync::atomic::AtomicBool;
 use crate::editor::Editor;
 use crate::fx::{self, ClickStyle, PointerFx};
+use crate::icons::{self, Icon};
 use crate::media::{self, ExportHandle, ExportJob, Exported};
 use crate::output;
 use crate::record::{self, RecFormat, RecOptions, RecResult};
@@ -115,6 +116,7 @@ pub enum Action {
     OpenFile(PathBuf),
     RevealFile(PathBuf),
     CopyFile(PathBuf),
+    SaveFileAs(PathBuf),
     Trim(PathBuf),
 }
 
@@ -249,6 +251,8 @@ pub struct FramegrabApp {
     mics: Option<Vec<audio::Device>>,
     /// Debug builds: FRAMEGRAB_SELFTEST_SETTINGS=<png> opens Settings, saves a picture of it, quits.
     settings_shot: Option<(PathBuf, u32, Arc<AtomicBool>)>,
+    /// Debug builds: FRAMEGRAB_SELFTEST_CARDS="<png>;<mp4>;<shot.png>" shows sample cards, saves a picture.
+    cards_shot: Option<(PathBuf, u32, Arc<AtomicBool>)>,
     selftest_ready_done: Arc<AtomicBool>,
     /// Debug builds: FRAMEGRAB_SELFTEST_RECORD=<seconds> records the first monitor, then quits.
     selftest: Option<(f32, bool)>,
@@ -370,6 +374,7 @@ impl FramegrabApp {
             bar_preview: fx::Preview::default(),
             mics: None,
             selftest_ready_done: Arc::default(),
+            cards_shot: None,
             settings_shot: if cfg!(debug_assertions) {
                 std::env::var("FRAMEGRAB_SELFTEST_SETTINGS").ok().map(|p| (PathBuf::from(p), 0, Arc::default()))
             } else {
@@ -412,6 +417,19 @@ impl FramegrabApp {
                         ed.demo();
                         ed.shot = Some((PathBuf::from(shot), 0, Arc::default()));
                     }
+                }
+            }
+            // FRAMEGRAB_SELFTEST_CARDS="<image.png>;<video.mp4>;<shot.png>": a screenshot card and a
+            // recording card (the first one drawn as if the pointer were on it)
+            if let Some(spec) = std::env::var("FRAMEGRAB_SELFTEST_CARDS").ok() {
+                let parts: Vec<&str> = spec.split(';').collect();
+                if let ([_, video, shot], Ok(pic)) = (&parts[..], image::open(parts[0])) {
+                    let pic = Arc::new(pic.to_rgba8());
+                    for (k, vid) in [(0u64, Some((PathBuf::from(video), Duration::from_secs(8)))), (1, None)] {
+                        let tex = texture(&app.ctx, &format!("card-demo-{k}"), &pic, TextureOptions::LINEAR);
+                        app.cards.insert(0, Card { id: 900 + k, img: pic.clone(), tex, created: Instant::now(), origin: None, video: vid });
+                    }
+                    app.cards_shot = Some((PathBuf::from(shot), 0, Arc::default()));
                 }
             }
             // FRAMEGRAB_SELFTEST_TRIMFILE=<file.mp4> opens the trim editor on a file
@@ -749,6 +767,21 @@ impl FramegrabApp {
                     Ok(()) => self.show_toast("Copied the file — paste it anywhere"),
                     Err(e) => self.show_toast(format!("Copy failed: {e}")),
                 },
+                Action::SaveFileAs(p) => {
+                    let ext = p.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
+                    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    let dest = rfd::FileDialog::new()
+                        .set_directory(&self.cfg.save_dir)
+                        .set_file_name(&name)
+                        .add_filter(ext.to_uppercase(), &[ext.as_str()])
+                        .save_file();
+                    if let Some(dest) = dest {
+                        match std::fs::copy(&p, &dest) {
+                            Ok(_) => self.show_toast(format!("Saved to {}", dest.display())),
+                            Err(e) => self.show_toast(format!("Save failed: {e}")),
+                        }
+                    }
+                }
                 Action::Trim(p) => self.open_trim(p, false, RecFormat::Mp4),
             }
         }
@@ -845,9 +878,10 @@ impl FramegrabApp {
             return;
         }
         let timeout = self.cfg.quick_access_timeout;
-        const W: f32 = 248.0;
-        const THUMB_H: f32 = 132.0;
-        const CARD_H: f32 = THUMB_H + 46.0;
+        const W: f32 = 300.0;
+        const THUMB_H: f32 = 150.0;
+        const BAR_H: f32 = 34.0;
+        const CARD_H: f32 = 8.0 + THUMB_H + 4.0 + BAR_H + 4.0;
         const GAP: f32 = 10.0;
         let h = self.cards.len() as f32 * (CARD_H + GAP) + GAP;
         let pos = Pos2::new(16.0, (self.geo.primary.y - h - 56.0).max(0.0));
@@ -863,87 +897,152 @@ impl FramegrabApp {
         let ctx = self.ctx.clone();
         let mut remove = Vec::new();
         let mut hovered_any = false;
+        let shot = &mut self.cards_shot;
         ctx.show_viewport_immediate(ViewportId::from_hash_of("quick-access"), builder, |ui, _| {
             if ui.ctx().input(|i| i.viewport().close_requested()) {
                 remove.extend(self.cards.iter().map(|c| c.id));
             }
             hovered_any = ui.ctx().input(|i| i.pointer.hover_pos().is_some());
+            let pal = Palette::of(ui);
+            let weak = ui.visuals().weak_text_color();
             for (n, card) in self.cards.iter().enumerate() {
                 let top = GAP + n as f32 * (CARD_H + GAP);
                 let rect = Rect::from_min_size(Pos2::new(GAP, top), Vec2::new(W - 2.0 * GAP, CARD_H));
-                let pal = Palette::of(ui);
                 let p = ui.painter();
                 p.rect_filled(rect, 12.0, pal.hud_bg);
                 p.rect_stroke(rect, 12.0, Stroke::new(1.0, pal.hud_border), StrokeKind::Inside);
-                // thumbnail
-                let tb = Rect::from_min_size(rect.min + Vec2::splat(8.0), Vec2::new(rect.width() - 16.0, THUMB_H - 8.0));
+
+                // ---- thumbnail
+                let tb = Rect::from_min_size(rect.min + Vec2::splat(8.0), Vec2::new(rect.width() - 16.0, THUMB_H));
                 let isz = Vec2::new(card.img.width() as f32, card.img.height() as f32);
                 let f = (tb.width() / isz.x).min(tb.height() / isz.y);
                 let tr = Rect::from_center_size(tb.center(), isz * f);
                 p.rect_filled(tb, 8.0, pal.media_bg);
                 p.image(card.tex.id(), tr, uv01(), Color32::WHITE);
+                let mp4 = card.video.as_ref().is_some_and(|(path, _)| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")));
                 let thumb = ui.interact(tb, egui::Id::unique(("thumb", card.id)), Sense::click());
-                if thumb.hovered() {
-                    ui.painter().rect_stroke(tb, 8.0, Stroke::new(2.0, Color32::from_rgb(10, 132, 255)), StrokeKind::Inside);
-                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                }
-                if let Some((path, dur)) = &card.video {
-                    // play badge + length
+                let over = ui.rect_contains_pointer(tb) || shot.is_some();
+                if card.video.is_some() && !over {
+                    // play badge: this one is a video
                     let c = tr.center();
-                    ui.painter().circle_filled(c, 20.0, Color32::from_black_alpha(150));
-                    let tri = vec![c + Vec2::new(-6.0, -9.0), c + Vec2::new(10.0, 0.0), c + Vec2::new(-6.0, 9.0)];
-                    ui.painter().add(egui::Shape::convex_polygon(tri, Color32::WHITE, Stroke::NONE));
-                    let secs = dur.as_secs();
-                    pill(ui.painter(), tb.max - Vec2::splat(6.0), Align2::RIGHT_BOTTOM, &format!("{}:{:02}", secs / 60, secs % 60));
-                    if thumb.on_hover_text("Click to play").clicked() {
-                        actions.push(Action::OpenFile(path.clone()));
-                    }
-                    let mp4 = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4"));
-                    let labels: &[&str] = if mp4 { &["Open", "Trim", "Folder", "Copy", "✕"] } else { &["Open", "Folder", "Copy", "✕"] };
-                    let gaps = (labels.len() - 1) as f32;
-                    let bw = (rect.width() - 16.0 - 4.0 * gaps) / labels.len() as f32;
-                    for (k, label) in labels.iter().enumerate() {
-                        let br = Rect::from_min_size(
-                            Pos2::new(rect.min.x + 8.0 + k as f32 * (bw + 4.0), rect.min.y + THUMB_H + 8.0),
-                            Vec2::new(bw, 28.0),
-                        );
-                        if ui.put(br, egui::Button::new(*label)).clicked() {
-                            match *label {
-                                "Open" => actions.push(Action::OpenFile(path.clone())),
-                                "Trim" => actions.push(Action::Trim(path.clone())),
-                                "Folder" => actions.push(Action::RevealFile(path.clone())),
-                                "Copy" => actions.push(Action::CopyFile(path.clone())),
-                                _ => remove.push(card.id),
+                    ui.painter().circle_filled(c, 19.0, Color32::from_black_alpha(150));
+                    icons::paint(ui.painter(), Icon::Play, Rect::from_center_size(c + Vec2::new(1.5, 0.0), Vec2::splat(22.0)), Color32::WHITE);
+                }
+                let thumb_tip = match &card.video {
+                    None => "Click to annotate",
+                    Some(_) if mp4 => "Click to trim and play",
+                    Some(_) => "Click to open",
+                };
+                let mut chip_clicked = false;
+                if over {
+                    ui.painter().rect_filled(tb, 8.0, Color32::from_black_alpha(110));
+                    ui.painter().rect_stroke(tb, 8.0, Stroke::new(2.0, Color32::from_rgb(10, 132, 255)), StrokeKind::Inside);
+                    let cw = 104.0;
+                    let ch = 32.0;
+                    let c = tb.center();
+                    let left = Rect::from_center_size(c - Vec2::new(cw / 2.0 + 5.0, 0.0), Vec2::new(cw, ch));
+                    let right = Rect::from_center_size(c + Vec2::new(cw / 2.0 + 5.0, 0.0), Vec2::new(cw, ch));
+                    let copy = icons::chip(ui, left, egui::Id::unique(("chip-copy", card.id)), Icon::Copy, "Copy");
+                    let save_label = if card.video.is_some() { "Save as…" } else { "Save" };
+                    let save = icons::chip(ui, right, egui::Id::unique(("chip-save", card.id)), Icon::Save, save_label);
+                    match &card.video {
+                        None => {
+                            if copy.on_hover_text("Copy the picture").clicked() {
+                                actions.push(Action::Copy(card.img.clone(), None));
+                                chip_clicked = true;
+                            }
+                            if save.on_hover_text("Save to the capture folder").clicked() {
+                                actions.push(Action::Save(card.img.clone(), None));
+                                chip_clicked = true;
+                            }
+                        }
+                        Some((path, _)) => {
+                            if copy.on_hover_text("Copy the file, to paste in a chat, mail or folder").clicked() {
+                                actions.push(Action::CopyFile(path.clone()));
+                                chip_clicked = true;
+                            }
+                            if save.on_hover_text("Save a copy somewhere else").clicked() {
+                                actions.push(Action::SaveFileAs(path.clone()));
+                                chip_clicked = true;
                             }
                         }
                     }
-                    continue;
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                 }
-                if thumb.on_hover_text("Click to annotate").clicked() {
-                    actions.push(Action::Edit(card.img.clone()));
-                    remove.push(card.id);
-                }
-                // buttons
-                let labels = ["Copy", "Save", "Edit", "Pin", "✕"];
-                let bw = (rect.width() - 16.0 - 4.0 * 4.0) / labels.len() as f32;
-                for (k, label) in labels.iter().enumerate() {
-                    let br = Rect::from_min_size(
-                        Pos2::new(rect.min.x + 8.0 + k as f32 * (bw + 4.0), rect.min.y + THUMB_H + 8.0),
-                        Vec2::new(bw, 28.0),
-                    );
-                    if ui.put(br, egui::Button::new(*label)).clicked() {
-                        match k {
-                            0 => actions.push(Action::Copy(card.img.clone(), None)),
-                            1 => actions.push(Action::Save(card.img.clone(), None)),
-                            2 => actions.push(Action::Edit(card.img.clone())),
-                            3 => actions.push(Action::Pin(card.img.clone(), card.origin)),
-                            _ => {}
-                        }
-                        if k >= 2 {
+                if !chip_clicked && thumb.on_hover_text(thumb_tip).clicked() {
+                    match &card.video {
+                        None => {
+                            actions.push(Action::Edit(card.img.clone()));
                             remove.push(card.id);
                         }
+                        Some((path, _)) if mp4 => actions.push(Action::Trim(path.clone())),
+                        Some((path, _)) => actions.push(Action::OpenFile(path.clone())),
                     }
                 }
+
+                // ---- bottom bar: what it is, then icon buttons on one line
+                let bar = Rect::from_min_max(Pos2::new(rect.min.x + 8.0, tb.max.y + 4.0), Pos2::new(rect.max.x - 8.0, rect.max.y - 4.0));
+                let label = match &card.video {
+                    None => format!("{} × {}", card.img.width(), card.img.height()),
+                    Some((path, dur)) => {
+                        let ext = path.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
+                        let secs = dur.as_secs();
+                        format!("{ext} · {}:{:02}", secs / 60, secs % 60)
+                    }
+                };
+                ui.painter().text(bar.left_center() + Vec2::new(4.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.0), weak);
+                let buttons: Vec<(Icon, &str)> = match &card.video {
+                    None => vec![(Icon::Copy, "Copy"), (Icon::Save, "Save"), (Icon::Edit, "Annotate"), (Icon::Pin, "Pin to the screen"), (Icon::Close, "Close")],
+                    Some(_) if mp4 => vec![(Icon::Edit, "Trim and play"), (Icon::Play, "Open in your video player"), (Icon::Folder, "Show in folder"), (Icon::Copy, "Copy the file"), (Icon::Close, "Close")],
+                    Some(_) => vec![(Icon::Play, "Open"), (Icon::Folder, "Show in folder"), (Icon::Copy, "Copy the file"), (Icon::Close, "Close")],
+                };
+                let bs = 30.0;
+                let mut x = bar.max.x - buttons.len() as f32 * (bs + 2.0) + 2.0;
+                for (icon, tip) in buttons {
+                    let br = Rect::from_min_size(Pos2::new(x, bar.center().y - bs / 2.0), Vec2::splat(bs));
+                    x += bs + 2.0;
+                    if !icons::button(ui, br, egui::Id::unique(("btn", card.id, tip)), icon, tip, pal.hud_text).clicked() {
+                        continue;
+                    }
+                    match (&card.video, icon) {
+                        (_, Icon::Close) => remove.push(card.id),
+                        (None, Icon::Copy) => actions.push(Action::Copy(card.img.clone(), None)),
+                        (None, Icon::Save) => actions.push(Action::Save(card.img.clone(), None)),
+                        (None, Icon::Edit) => {
+                            actions.push(Action::Edit(card.img.clone()));
+                            remove.push(card.id);
+                        }
+                        (None, Icon::Pin) => {
+                            actions.push(Action::Pin(card.img.clone(), card.origin));
+                            remove.push(card.id);
+                        }
+                        (Some((path, _)), Icon::Edit) => actions.push(Action::Trim(path.clone())),
+                        (Some((path, _)), Icon::Play) => actions.push(Action::OpenFile(path.clone())),
+                        (Some((path, _)), Icon::Folder) => actions.push(Action::RevealFile(path.clone())),
+                        (Some((path, _)), Icon::Copy) => actions.push(Action::CopyFile(path.clone())),
+                        _ => {}
+                    }
+                }
+            }
+            // debug selftest: picture of the cards, then quit
+            if let Some((path, frames, done)) = shot {
+                *frames += 1;
+                if *frames == 30 {
+                    let (path, done, c) = (path.clone(), done.clone(), ui.ctx().clone());
+                    ui.ctx().request_screenshot(move |img| {
+                        let px: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+                        if let Some(rgba) = image::RgbaImage::from_raw(img.resolution()[0] as u32, img.resolution()[1] as u32, px) {
+                            let _ = rgba.save(&path);
+                        }
+                        done.store(true, std::sync::atomic::Ordering::SeqCst);
+                        c.request_repaint();
+                    });
+                }
+                if done.load(std::sync::atomic::Ordering::SeqCst) {
+                    eprintln!("selftest: cards screenshot {}", path.display());
+                    ui.ctx().send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+                }
+                ui.ctx().request_repaint();
             }
         });
         if timeout > 0 && !hovered_any {
