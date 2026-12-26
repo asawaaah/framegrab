@@ -1,0 +1,28 @@
+[package]
+name = "framegrab"
+version = "0.1.0"
+edition = "2024"
+description = "Screenshots and screen recordings for Windows"
+license = "MIT"
+repository = "https://github.com/asawaaah/framegrab"
+
+[dependencies]
+ab_glyph = "0.2.33"
+anyhow = "1.0.105"
+arboard = "3.7.0"
+chrono = "0.4.46"
+dirs = "7.0.0"
+eframe = "0.38.1"
+gif = "0.14.2"
+global-hotkey = "0.11.0"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+rfd = "0.18.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tiny-skia = "0.12.0"
+tray-icon = "0.29.0"
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Foundation", "Globalization", "Win32_Security", "Win32_Media_MediaFoundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_Media_Audio", "Win32_Devices_FunctionDiscovery", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_UI_Shell", "Win32_System_Diagnostics_ToolHelp"] }
+xcap = "0.11.0"
+
+[build-dependencies]
+winresource = "0.1.34"
